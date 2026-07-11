@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // --- Helper Functions ---
+    
+    // Check if the user is authenticated
+    function isAuth() {
+      return request.auth != null;
+    }
+    
+    // Fetch the authenticated user's profile data
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    // Check if the user belongs to the specified companyId
+    function belongsToCompany(companyId) {
+      return isAuth() && getUserData().companyId == companyId;
+    }
+    
+    // Check if the user has one of the allowed roles
+    function hasRole(allowedRoles) {
+      return isAuth() && getUserData().role in allowedRoles;
+    }
+
+    // --- Users Collection Rules ---
+    match /users/{userId} {
+      allow read: if isAuth() && (request.auth.uid == userId || getUserData().companyId == resource.data.companyId);
+      allow write: if isAuth() && (request.auth.uid == userId || hasRole(['Super Admin', 'Company Owner']));
+    }
+
+    // --- Companies Collection Rules ---
+    match /companies/{companyId} {
+      allow read: if belongsToCompany(companyId);
+      allow write: if belongsToCompany(companyId) && hasRole(['Super Admin', 'Company Owner']);
+    }
+
+    // --- Tenant Documents Rules (RBAC + Multi-Tenant) ---
+    
+    // CRM Customers & Vendors
+    match /customers/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Sales Executive']);
+    }
+    match /vendors/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Accountant']);
+    }
+
+    // Invoices and Purchases
+    match /sales/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Accountant', 'Sales Executive']);
+    }
+    match /purchases/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Accountant']);
+    }
+
+    // Inventory Catalog & Warehouse Settings
+    match /products/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Inventory Manager']);
+    }
+
+    // General Ledger & Cash Accounts
+    match /transactions/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Accountant']);
+    }
+    match /bankAccounts/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager', 'Accountant']);
+    }
+
+    // HR Employees & Attendance
+    match /employees/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'HR']);
+    }
+    match /attendance/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId); // Employees can clock in/out
+    }
+    match /leaves/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow create: if belongsToCompany(request.resource.data.companyId); // Employees can request leaves
+      allow update, delete: if belongsToCompany(resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'HR']);
+    }
+
+    // Projects & Tasks
+    match /projects/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId) && hasRole(['Super Admin', 'Company Owner', 'Manager']);
+    }
+    match /tasks/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow write: if belongsToCompany(request.resource.data.companyId); // Team members can mutate task boards
+    }
+
+    // Notifications & Logs
+    match /notifications/{docId} {
+      allow read, write: if belongsToCompany(resource.data.companyId || request.resource.data.companyId);
+    }
+    match /auditLogs/{docId} {
+      allow read: if belongsToCompany(resource.data.companyId);
+      allow create: if isAuth(); // Log generation
+      allow update, delete: if false; // Audit trail is immutable in production!
+    }
+  }
+}
